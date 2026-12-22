@@ -11,9 +11,14 @@ const (
 	ServiceAccountToken
 )
 
+const (
+	privateKeyStr = "private_key"
+	tokenStr      = "token"
+)
+
 var userConfStr = []string{
-	"private_key",
-	"token",
+	privateKeyStr,
+	tokenStr,
 }
 
 var UserConfs = []UserConf{
