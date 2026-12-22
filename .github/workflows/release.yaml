@@ -19,12 +19,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
 
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         with:
           persist-credentials: false
 
-      # we don't want to release commits that have been pushed and tagged, but not necessarily merged onto main
+      # we don't want to release commits that have been pushed and tagged, but not necessarily merged onto main.
+      # Alpha tags (vX.Y.Z-alpha.N) are the exception: they may be cut from any branch to test unmerged work.
       - name: Ensure tagged commit is on main
+        if: ${{ !contains(github.ref_name, '-alpha') }}
         run: |
           echo "Tag: ${GITHUB_REF##*/}"
           git fetch origin main
@@ -48,7 +50,10 @@ jobs:
           checkName: "Tests (1.26.X, ubuntu-latest)"
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      # CodeQL only runs on pushes to main (codeql-analysis.yml), so a branch commit never gets
+      # this check; waiting for it on an alpha tag would just time out.
       - name: Check CodeQL analysis results
+        if: ${{ !contains(github.ref_name, '-alpha') }}
         uses: fountainhead/action-wait-for-check@5a908a24814494009c4bb27c242ea38c93c593be #v1.2.0
         id: codeql
         with:
@@ -58,7 +63,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Quality gate
-        if: steps.static-analysis.outputs.conclusion != 'success' || steps.tests-unit-int.outputs.conclusion != 'success' || steps.codeql.outputs.conclusion != 'success'
+        if: steps.static-analysis.outputs.conclusion != 'success' || steps.tests-unit-int.outputs.conclusion != 'success' || (!contains(github.ref_name, '-alpha') && steps.codeql.outputs.conclusion != 'success')
         run: |
           echo "Static-Analysis Status : ${STEPS_STATIC_ANALYSIS_OUTPUTS_CONCLUSION}"
           echo "Unit/Integration Status : ${STEPS_TESTS_UNIT_INT_OUTPUTS_CONCLUSION}"
@@ -79,12 +84,12 @@ jobs:
       id-token: write
     steps:
 
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 #v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 #v6.5.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
         with:
           go-version-file: go.mod
           check-latest: true
@@ -115,13 +120,83 @@ jobs:
           DOCKER_USER: ${{ secrets.ANCHOREINTEGRATIONSWRITE_DH_USERNAME }}
           DOCKER_PASS: ${{ secrets.ANCHOREINTEGRATIONSWRITE_DH_PAT }}
 
+      # goreleaser picks the tag for a commit by reverse-lexicographic refname order, so a
+      # bare vX.Y.Z tag always loses to a vX.Y.Z-rcN tag on the same commit. That would
+      # silently rebuild and republish the RC instead of the final release. The workflow
+      # already knows which tag it was triggered by, so pass it explicitly rather than
+      # letting goreleaser guess.
+      #
+      # For a final release we also pin the changelog's starting point to the previous final
+      # release. Left to itself goreleaser would start from the most recent RC, so the notes
+      # would only cover commits landed after the last RC instead of the whole release.
+      - name: Determine release tags
+        id: release-tags
+        run: |
+          echo "current=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            # Previous final = the highest final that sorts *below* the tag being
+            # released, not the highest overall. Release lines are tagged in
+            # parallel, so for a patch on an older line (v5.27.4) a newer line's
+            # final (v6.2.3) would move the log's merge-base back to where the old
+            # branch forked and pull the whole branch into the notes. A new
+            # minor/major (v6.3.0) still gets the latest final of the line before it.
+            # Nothing below it: `previous` stays empty and goreleaser auto-detects.
+            # awk (not grep|head) so the no-match case exits 0 and it reads to EOF
+            # (no SIGPIPE), safe under the default `bash -e` and under pipefail.
+            previous=$(git tag -l 'v*' --sort=-v:refname \
+              | awk -v cur="${GITHUB_REF_NAME}" '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && past && !seen { print; seen=1 } $0 == cur { past=1 }')
+            echo "Final release ${GITHUB_REF_NAME}; changelog starts from ${previous:-<none>}"
+            echo "previous=${previous}" >> "$GITHUB_OUTPUT"
+          else
+            echo "Prerelease ${GITHUB_REF_NAME}; leaving changelog range to goreleaser"
+          fi
+
       - name: Build snapshot artifacts
         run: make release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ steps.release-tags.outputs.current }}
+          # Empty is safe: goreleaser falls back to auto-detection.
+          GORELEASER_PREVIOUS_TAG: ${{ steps.release-tags.outputs.previous }}
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 #v7.0.2
         with:
           name: artifacts
           path: dist/**/*
+
+  # RC only: once the RC image is built + published above, kick off the
+  # downstream CircleCI e2e pipeline. GA tags skip this (a GA is only cut after
+  # e2e passes). Called as a reusable workflow rather than reacting to
+  # release.prereleased: goreleaser publishes the release with GITHUB_TOKEN, and
+  # GitHub suppresses Actions triggers for GITHUB_TOKEN-created events, so a
+  # release-event reaction never fires. This job runs inside the (App-token)
+  # tag-push run, so it isn't suppressed. promote=true because this is the
+  # automatic pipeline path (a successful e2e should drive the GA).
+  trigger-e2e:
+    needs: [release]
+    if: ${{ contains(github.ref_name, '-rc') }}
+    uses: $/.github/workflows/trigger-circleci-e2e.yaml
+    with:
+      tag: ${{ github.ref_name }}
+      promote: true
+    # Run the called workflow with our secret access so its `trigger` job (which
+    # declares `environment: e2e`) can resolve the e2e ENVIRONMENT secrets
+    # (CIRCLECI_API_TOKEN / CIRCLECI_PROJECT_SLUG). `inherit` keeps them
+    # environment-scoped: explicit `secrets: {NAME: ...}` would be evaluated in
+    # this caller job (which has no environment) and force a repo-level copy.
+    secrets: inherit # zizmor: ignore[secrets-inherit] required to reach the e2e env secrets from the reusable workflow
+
+  # Alert Slack if any step of the build/publish/trigger chain fails. Covers RC
+  # and GA runs (trigger-e2e is skipped on GA — a skipped need is not a failure,
+  # so this stays quiet on a clean GA). e2e failures are alerted separately from
+  # CircleCI; this is the GitHub Actions half. github.ref_name is the tag here.
+  notify-failure:
+    needs: [wait-for-checks, release, trigger-e2e]
+    if: ${{ failure() }}
+    uses: $/.github/workflows/notify-slack-failure.yaml
+    with:
+      subject: ${{ github.ref_name }}
+    secrets:
+      # left name = the reusable workflow's generic input; right = the actual repo/org secret.
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL_ANCHORE_INTEGRATION_RELEASE_ALERTS }}
 
