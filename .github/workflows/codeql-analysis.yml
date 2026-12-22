@@ -39,11 +39,16 @@ jobs:
         fetch-depth: 2
         persist-credentials: false
 
-    - name: Install Go
+    # Go version: the newest patch of go.mod's minor version that is at least 7 days old.
+    # See .github/scripts/resolve-go-version.sh.
+    - name: Resolve Go version
+      id: go-version
+      run: .github/scripts/resolve-go-version.sh >> "$GITHUB_OUTPUT"
+
+    - name: Set up Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
       with:
-        go-version-file: go.mod
-        check-latest: true
+        go-version: ${{ steps.go-version.outputs.version }}
 
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL

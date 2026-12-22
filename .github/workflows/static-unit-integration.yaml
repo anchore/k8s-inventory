@@ -10,18 +10,23 @@ jobs:
   Static-Analysis:
     strategy:
       matrix:
-        go-version: ["1.26.X"]
         platform: [ubuntu-latest]
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
-        with:
-          go-version: ${{ matrix.go-version }}
-          check-latest: true
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         with:
           persist-credentials: false
+
+      # Go version: the newest patch of go.mod's minor version that is at least 7 days old.
+      # See .github/scripts/resolve-go-version.sh.
+      - name: Resolve Go version
+        id: go-version
+        run: .github/scripts/resolve-go-version.sh >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
 
       - name: Restore bootstrap cache
         id: bootstrap-cache
@@ -30,10 +35,10 @@ jobs:
           path: |
             ~/go/pkg/mod
             ${{ github.workspace }}/.tmp
-          key: ${{ runner.os }}-go-${{ matrix.go-version }}-${{ hashFiles('**/go.sum') }}-${{ hashFiles('Makefile') }}
+          key: ${{ runner.os }}-go-${{ steps.go-version.outputs.version }}-${{ hashFiles('**/go.sum') }}-${{ hashFiles('Makefile') }}
           restore-keys: |
-            ${{ runner.os }}-go-${{ matrix.go-version }}-${{ hashFiles('**/go.sum') }}-
-            ${{ runner.os }}-go-${{ matrix.go-version }}-
+            ${{ runner.os }}-go-${{ steps.go-version.outputs.version }}-${{ hashFiles('**/go.sum') }}-
+            ${{ runner.os }}-go-${{ steps.go-version.outputs.version }}-
 
       - name: Bootstrap project dependencies
         if: steps.bootstrap-cache.outputs.cache-hit != 'true'
@@ -48,19 +53,23 @@ jobs:
   Tests:
     strategy:
       matrix:
-        # test the lower bounds of support, and the latest available
-        go-version: ["1.26.X"]
         platform: [ubuntu-latest]
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
-        with:
-          go-version: ${{ matrix.go-version }}
-          check-latest: true
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
         with:
           persist-credentials: false
+
+      # Go version: the newest patch of go.mod's minor version that is at least 7 days old.
+      # See .github/scripts/resolve-go-version.sh.
+      - name: Resolve Go version
+        id: go-version
+        run: .github/scripts/resolve-go-version.sh >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
 
       - name: Restore bootstrap cache
         id: bootstrap-cache
@@ -69,10 +78,10 @@ jobs:
           path: |
             ~/go/pkg/mod
             ${{ github.workspace }}/.tmp
-          key: ${{ runner.os }}-go-${{ matrix.go-version }}-${{ hashFiles('**/go.sum') }}-${{ hashFiles('Makefile') }}
+          key: ${{ runner.os }}-go-${{ steps.go-version.outputs.version }}-${{ hashFiles('**/go.sum') }}-${{ hashFiles('Makefile') }}
           restore-keys: |
-            ${{ runner.os }}-go-${{ matrix.go-version }}-${{ hashFiles('**/go.sum') }}-
-            ${{ runner.os }}-go-${{ matrix.go-version }}-
+            ${{ runner.os }}-go-${{ steps.go-version.outputs.version }}-${{ hashFiles('**/go.sum') }}-
+            ${{ runner.os }}-go-${{ steps.go-version.outputs.version }}-
 
       - name: Bootstrap project dependencies
         if: steps.bootstrap-cache.outputs.cache-hit != 'true'
