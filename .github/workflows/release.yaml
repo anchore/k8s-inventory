@@ -11,9 +11,6 @@ on:
 permissions:
   contents: read
 
-env:
-  GO_VERSION: "1.26.X"
-
 jobs:
   wait-for-checks:
     runs-on: ubuntu-latest
@@ -37,8 +34,8 @@ jobs:
         id: static-analysis
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          # This check name is defined as the github actions job name (in .github/workflows/static-analysis-integration.yaml)
-          checkName: "Static-Analysis (1.26.X, ubuntu-latest)"
+          # This check name is defined as the github actions job name (in .github/workflows/static-unit-integration.yaml)
+          checkName: "Static-Analysis (ubuntu-latest)"
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Check unit, and integration test results
@@ -46,8 +43,8 @@ jobs:
         id: tests-unit-int
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          # This check name is defined as the github actions job name (in .github/workflows/static-analysis-integration.yaml)
-          checkName: "Tests (1.26.X, ubuntu-latest)"
+          # This check name is defined as the github actions job name (in .github/workflows/static-unit-integration.yaml)
+          checkName: "Tests (ubuntu-latest)"
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       # CodeQL only runs on pushes to main (codeql-analysis.yml), so a branch commit never gets
@@ -89,10 +86,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
+      # Go version: the newest patch of go.mod's minor version that is at least 7 days old.
+      # See .github/scripts/resolve-go-version.sh.
+      - name: Resolve Go version
+        id: go-version
+        run: .github/scripts/resolve-go-version.sh >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 #v7.1.0
         with:
-          go-version-file: go.mod
-          check-latest: true
+          go-version: ${{ steps.go-version.outputs.version }}
           cache: false
 
       - name: Restore bootstrap cache
@@ -102,10 +105,10 @@ jobs:
           path: |
             ~/go/pkg/mod
             ${{ github.workspace }}/.tmp
-          key: ${{ runner.os }}-go-${{ env.GO_VERSION }}-${{ hashFiles('Makefile') }}-${{ hashFiles('**/go.sum') }}
+          key: ${{ runner.os }}-go-${{ steps.go-version.outputs.version }}-${{ hashFiles('Makefile') }}-${{ hashFiles('**/go.sum') }}
           restore-keys: |
-            ${{ runner.os }}-go-${{ env.GO_VERSION }}-${{ hashFiles('Makefile') }}-
-            ${{ runner.os }}-go-${{ env.GO_VERSION }}-
+            ${{ runner.os }}-go-${{ steps.go-version.outputs.version }}-${{ hashFiles('Makefile') }}-
+            ${{ runner.os }}-go-${{ steps.go-version.outputs.version }}-
           lookup-only: true
 
       - name: Bootstrap dependencies
