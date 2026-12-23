@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 # Chooses the Go version CI installs, and prints it as "version=X.Y.Z" for $GITHUB_OUTPUT.
 #
-# The choice is the newest stable patch of the minor version named in go.mod's go
-# directive (for example 1.26) that was released at least COOLDOWN_DAYS days ago
-# (default 7). That gives two things at once:
-#   - nobody has to edit go.mod for each Go patch release: a new patch is used
-#     automatically once it is old enough;
-#   - the 7-day dependency cooldown also applies to Go itself: a patch released
-#     less than 7 days ago is skipped.
+# The rule: use whichever is newer of
+#   (a) the newest stable patch of go.mod's minor version (for example 1.26) that was
+#       released at least COOLDOWN_DAYS days ago (default 7), and
+#   (b) the exact version written in go.mod's go directive.
+#
+# (a) means nobody has to edit go.mod for each Go patch release: a new patch is used
+# automatically once it is 7 days old, and the 7-day dependency cooldown applies to Go
+# itself.
+#
+# (b) is the deliberate override. To use a patch that is less than 7 days old (for a
+# critical fix), raise the go directive in go.mod to that version in a reviewed PR. The
+# build then uses it right away and says in the log that it is skipping the cooldown.
+# Nothing needs undoing later: go.mod is only a minimum, so once a newer patch is 7 days
+# old, (a) is newer again and the build moves to it.
+#
+# The build never uses a Go older than go.mod asks for; the go command would refuse it.
 # Moving to a new minor version (for example Go 1.27) is still done by editing go.mod.
 #
 # A patch's release date is the Last-Modified time of its linux-amd64 archive on
@@ -15,7 +24,7 @@
 # this, because it is uploaded several days before the public release.
 #
 # The script fails rather than guessing when go.dev or dl.google.com cannot be reached,
-# or when go.mod names a patch that is newer than the newest patch outside the cooldown.
+# or when go.mod names a version that go.dev does not list as a stable release.
 #
 # This file is identical in kubernetes-admission-controller, k8s-inventory,
 # ecs-inventory and harbor-scanner-adapter. Change it in all four or in none.
@@ -60,17 +69,15 @@ for v in $versions; do
   echo "Go $v was released $last_modified, inside the $cooldown_days-day cooldown: skipping it" >&2
 done
 
-if [ -z "$chosen" ]; then
-  echo "error: every Go $minor release is inside the $cooldown_days-day cooldown" >&2
-  exit 1
-fi
-
-# go.mod is allowed to name a full patch (go mod tidy writes one). The build cannot use
-# a Go older than that patch, so fail with a clear message instead of letting the go
-# command fail later.
-if [ "$(printf '%s\n%s\n' "$directive" "$chosen" | sort -V | tail -1)" != "$chosen" ]; then
-  echo "error: $gomod requires Go $directive, but the newest Go $minor released at least $cooldown_days days ago is $chosen" >&2
-  exit 1
+# (b): the version written in go.mod is a minimum. If it is newer than (a), it was put
+# there on purpose, so use it even though it is inside the cooldown.
+if [ -z "$chosen" ] || [ "$(printf '%s\n%s\n' "$directive" "$chosen" | sort -V | tail -1)" != "$chosen" ]; then
+  if ! printf '%s\n' $versions | grep -qx "$directive"; then
+    echo "error: $gomod names Go $directive, which go.dev does not list as a stable release" >&2
+    exit 1
+  fi
+  echo "$gomod names Go $directive, which is newer than ${chosen:-every Go $minor release outside the cooldown}: using Go $directive and skipping the $cooldown_days-day cooldown, because $gomod asks for it" >&2
+  chosen=$directive
 fi
 
 echo "version=$chosen"
