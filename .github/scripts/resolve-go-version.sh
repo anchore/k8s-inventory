@@ -24,7 +24,8 @@
 # this, because it is uploaded several days before the public release.
 #
 # The script fails rather than guessing when go.dev or dl.google.com cannot be reached,
-# or when go.mod names a version that go.dev does not list as a stable release.
+# when a release date from dl.google.com cannot be parsed, or when go.mod names a
+# version that go.dev does not list as a stable release.
 #
 # This file is identical in kubernetes-admission-controller, k8s-inventory,
 # ecs-inventory and harbor-scanner-adapter. Change it in all four or in none.
@@ -61,7 +62,11 @@ for v in $versions; do
     echo "error: could not read the release date of Go $v from dl.google.com" >&2
     exit 1
   fi
-  if [ "$(to_epoch "$last_modified")" -le "$cutoff" ]; then
+  released=$(to_epoch "$last_modified") || {
+    echo "error: could not parse the release date of Go $v: $last_modified" >&2
+    exit 1
+  }
+  if [ "$released" -le "$cutoff" ]; then
     chosen=$v
     echo "Go $v was released $last_modified, outside the $cooldown_days-day cooldown: using it" >&2
     break
